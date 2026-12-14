@@ -1,0 +1,888 @@
+const PDFDocument = require('pdfkit');
+const nodemailer = require('nodemailer');
+
+const DEFAULT_CALENDAR_URL =
+  process.env.CALENDAR_LINK ||
+  'https://api.leadconnectorhq.com/widget/booking/PzUH7nCMJVUjd8qqilJ6';
+
+const BRAND_PHONE = '(301) 872-1151';
+const BRAND_EMAIL = 'brightpathlegacywealth@gmail.com';
+
+function parseNum(val, fallback = 0) {
+  if (val === undefined || val === null || val === '') return fallback;
+  const cleaned = String(val).replace(/[^0-9.-]/g, '');
+  const n = Number(cleaned);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+function formatMoney(n) {
+  const num = Math.max(0, Math.round(Number(n) || 0));
+  return '$' + num.toLocaleString('en-US');
+}
+
+function getScoreMeta(score) {
+  if (score >= 85) {
+    return {
+      label: 'Excellent Readiness — College Savings Fully Shielded',
+      color: '#10b981',
+      zoneIndex: 3
+    };
+  }
+  if (score >= 70) {
+    return {
+      label: 'On Track — Opportunity to Shield Against Market Risk',
+      color: '#00b8d4',
+      zoneIndex: 2
+    };
+  }
+  if (score >= 50) {
+    return {
+      label: 'Action Needed — Projected Funding Shortfall Ahead',
+      color: '#f59e0b',
+      zoneIndex: 1
+    };
+  }
+  return {
+    label: 'Critical Gap — Immediate Strategy Adjustment Recommended',
+    color: '#ef4444',
+    zoneIndex: 0
+  };
+}
+
+function extractLeadData(body = {}) {
+  const cd = body.customData || {};
+  const pick = (...keys) => {
+    for (const k of keys) {
+      if (body[k] !== undefined && body[k] !== '') return body[k];
+      if (cd[k] !== undefined && cd[k] !== '') return cd[k];
+    }
+    return '';
+  };
+
+  const firstName = String(pick('first_name', 'firstName', 'name') || 'Valued Parent')
+    .trim()
+    .split(/\s+/)[0];
+  const lastName = String(pick('last_name', 'lastName') || '').trim();
+  const fullName = String(pick('full_name', 'name') || `${firstName} ${lastName}`).trim();
+  const email = String(pick('email', 'contact_email') || '').trim();
+
+  const childAge = parseNum(pick('child_age', 'childAge'), 5);
+  const yearsToCollege = Math.max(1, parseNum(pick('years_to_college', 'yearsToCollege'), Math.max(1, 18 - childAge)));
+  const startYear = new Date().getFullYear() + yearsToCollege;
+
+  const currentSavings = parseNum(pick('current_savings', 'currentSavings'), 15000);
+  const monthlySavings = parseNum(pick('monthly_savings', 'monthlySavings'), 350);
+
+  let targetCost = parseNum(pick('target_cost', 'targetCost'), 0);
+  let projectedSavings = parseNum(pick('projected_savings', 'projectedSavings'), 0);
+  let fundingGap = parseNum(pick('savings_gap', 'funding_gap', 'gap'), -1);
+  let score = parseNum(pick('funding_score', 'score'), -1);
+
+  // Fallback calculation if GHL didn't pass pre-computed totals
+  if (targetCost <= 0) {
+    targetCost = Math.round(110000 * Math.pow(1.035, yearsToCollege));
+  }
+  if (projectedSavings <= 0) {
+    const r = 0.06 / 12;
+    const n = yearsToCollege * 12;
+    const fvCurrent = currentSavings * Math.pow(1 + r, n);
+    const fvMonthly = monthlySavings * ((Math.pow(1 + r, n) - 1) / r);
+    projectedSavings = Math.round(fvCurrent + fvMonthly);
+  }
+  if (fundingGap < 0) {
+    fundingGap = Math.max(0, targetCost - projectedSavings);
+  }
+  if (score < 0) {
+    score = Math.min(100, Math.max(15, Math.round((projectedSavings / Math.max(1, targetCost)) * 100)));
+  }
+
+  const benchmark =
+    String(pick('college_benchmark', 'benchmark', 'target_school') || 'In-State 4-Year Public University ($110,000 total)');
+  const concern =
+    String(pick('biggest_concern', 'concern') || 'Market volatility wiping out savings right before college');
+  const calendarUrl = String(pick('calendar_link', 'calendarUrl') || DEFAULT_CALENDAR_URL);
+
+  return {
+    firstName,
+    fullName,
+    email,
+    childAge,
+    yearsToCollege,
+    startYear,
+    currentSavings,
+    monthlySavings,
+    targetCost,
+    projectedSavings,
+    fundingGap,
+    score,
+    benchmark,
+    concern,
+    calendarUrl,
+    dateStr: new Date().toLocaleDateString('en-US', {
+      year: 'numeric',
+      month: 'long',
+      day: 'numeric'
+    })
+  };
+}
+
+function generateReportPDF(lead) {
+  return new Promise((resolve, reject) => {
+    const doc = new PDFDocument({
+      size: 'LETTER',
+      margin: 0,
+      info: {
+        Title: 'Your College Funding Showdown Report',
+        Author: 'BrightPath Legacy Wealth Corporation'
+      }
+    });
+
+    const chunks = [];
+    doc.on('data', (c) => chunks.push(c));
+    doc.on('end', () => resolve(Buffer.concat(chunks)));
+    doc.on('error', reject);
+
+    const W = 612;
+    const H = 792;
+    const M = 42;
+    const CW = W - M * 2;
+    const meta = getScoreMeta(lead.score);
+
+    const drawFooter = (pageNum) => {
+      doc
+        .moveTo(M, H - 36)
+        .lineTo(W - M, H - 36)
+        .lineWidth(0.75)
+        .strokeColor('#e1e7f0')
+        .stroke();
+      doc
+        .font('Helvetica')
+        .fontSize(8)
+        .fillColor('#64748b')
+        .text(
+          `© ${new Date().getFullYear()} BrightPath Legacy Wealth Corporation  •  ${BRAND_PHONE}  •  ${BRAND_EMAIL}`,
+          M,
+          H - 28,
+          { width: CW - 80, align: 'left' }
+        );
+      doc.text(`Page ${pageNum} of 3`, W - M - 80, H - 28, { width: 80, align: 'right' });
+    };
+
+    const drawSubHeader = () => {
+      doc.rect(0, 0, W, 38).fill('#041426');
+      doc.rect(0, 38, W, 2.5).fill('#d4a034');
+      doc.font('Helvetica-Bold').fontSize(11).fillColor('#ffffff').text('BRIGHT', M, 13, { continued: true });
+      doc.fillColor('#00c6ea').text('PATH ', { continued: true });
+      doc.fillColor('#d4a034').fontSize(9.5).text('LEGACY WEALTH');
+      doc
+        .font('Helvetica')
+        .fontSize(8.5)
+        .fillColor('#cbd5e1')
+        .text(`College Funding Showdown Report  •  ${lead.fullName}`, W - M - 260, 14, {
+          width: 260,
+          align: 'right'
+        });
+    };
+
+    // ==================== PAGE 1 ====================
+    doc.rect(0, 0, W, 108).fill('#041426');
+    doc.rect(0, 108, W, 3).fill('#d4a034');
+
+    doc.font('Helvetica-Bold').fontSize(20).fillColor('#ffffff').text('BRIGHT', 0, 32, {
+      width: W,
+      align: 'center'
+    });
+    // Overlay styled lockup
+    doc.rect(0, 26, W, 30).fill('#041426');
+    const titleX = W / 2 - 115;
+    doc.font('Helvetica-Bold').fontSize(19).fillColor('#ffffff').text('BRIGHT', titleX, 32, { continued: true });
+    doc.fillColor('#00c6ea').text('PATH  ', { continued: true });
+    doc.fillColor('#d4a034').fontSize(13).text('LEGACY WEALTH');
+
+    doc
+      .font('Helvetica-Oblique')
+      .fontSize(9.5)
+      .fillColor('#cbd5e1')
+      .text("Empowering Every Child's Financial Future from Birth and Beyond", 0, 62, {
+        width: W,
+        align: 'center'
+      });
+
+    // Title block
+    doc.font('Helvetica-Bold').fontSize(19).fillColor('#062a4d').text('Your College Funding Showdown Report', M, 128);
+    doc
+      .font('Helvetica')
+      .fontSize(9.5)
+      .fillColor('#475569')
+      .text(`Prepared for: `, M, 154, { continued: true })
+      .font('Helvetica-Bold')
+      .fillColor('#062a4d')
+      .text(`${lead.fullName}`, { continued: true })
+      .font('Helvetica')
+      .fillColor('#475569')
+      .text(`  •  ${lead.dateStr}`);
+
+    doc
+      .font('Helvetica')
+      .fontSize(9.5)
+      .fillColor('#475569')
+      .text(
+        'Thank you for completing the College Funding Showdown analysis. Below is your personalized trajectory breakdown and 3-way showdown comparison.',
+        M,
+        173,
+        { width: CW, lineGap: 2 }
+      );
+
+    // Trajectory Scorecard Dark Card
+    const cardY = 212;
+    const cardH = 228;
+    doc.roundedRect(M, cardY, CW, cardH, 12).fillAndStroke('#062a4d', '#d4a034');
+
+    doc
+      .font('Helvetica-Bold')
+      .fontSize(9)
+      .fillColor('#f3c04a')
+      .text('YOUR TRAJECTORY SCORECARD', M, cardY + 18, { width: CW, align: 'center', characterSpacing: 1.5 });
+
+    doc
+      .font('Helvetica-Bold')
+      .fontSize(19)
+      .fillColor('#ffffff')
+      .text(`Readiness Score: `, M + 150, cardY + 38, { continued: true })
+      .fillColor('#f3c04a')
+      .text(`${lead.score} / 100`);
+
+    doc
+      .font('Helvetica-Bold')
+      .fontSize(11)
+      .fillColor(meta.color)
+      .text(meta.label, M + 20, cardY + 66, { width: CW - 40, align: 'center' });
+
+    doc
+      .font('Helvetica')
+      .fontSize(8.5)
+      .fillColor('#cbd5e1')
+      .text(
+        'Your current trajectory leaves you exposed to market drops and tuition inflation shortfalls.',
+        M + 20,
+        cardY + 84,
+        { width: CW - 40, align: 'center' }
+      );
+
+    // 4-Segment Score Bar
+    const barX = M + 24;
+    const barW = CW - 48;
+    const barY = cardY + 124;
+    const barH = 26;
+    const segs = [
+      { w: barW * 0.49, color: '#dc2626', range: '0 - 49', name: 'Critical Gap' },
+      { w: barW * 0.20, color: '#d97706', range: '50 - 69', name: 'Action Needed' },
+      { w: barW * 0.15, color: '#0284c7', range: '70 - 84', name: 'On Track' },
+      { w: barW * 0.16, color: '#10b981', range: '85 - 100', name: 'Fully Shielded' }
+    ];
+
+    let curX = barX;
+    segs.forEach((s) => {
+      doc.rect(curX, barY, s.w, barH).fill(s.color);
+      doc.font('Helvetica-Bold').fontSize(7.5).fillColor('#ffffff').text(s.range, curX, barY + 4, {
+        width: s.w,
+        align: 'center'
+      });
+      doc.font('Helvetica').fontSize(6.8).fillColor('#ffffff').text(s.name, curX, barY + 14, {
+        width: s.w,
+        align: 'center'
+      });
+      curX += s.w;
+    });
+
+    // Dynamic Score Pointer Pill
+    const clampedScore = Math.max(4, Math.min(96, lead.score));
+    const ptrX = barX + (clampedScore / 100) * barW;
+    const pillW = 68;
+    const pillX = Math.max(barX, Math.min(barX + barW - pillW, ptrX - pillW / 2));
+    doc.roundedRect(pillX, barY - 22, pillW, 17, 8).fill('#f3c04a');
+    doc
+      .font('Helvetica-Bold')
+      .fontSize(8)
+      .fillColor('#041426')
+      .text(`My Score: ${lead.score}`, pillX, barY - 17, { width: pillW, align: 'center' });
+
+    // 3 Stat Boxes
+    const boxY = cardY + 162;
+    const boxGap = 12;
+    const boxW = (barW - boxGap * 2) / 3;
+    const boxH = 50;
+    const stats = [
+      { label: 'TARGET COST', val: formatMoney(lead.targetCost), color: '#ffffff', bg: '#0a355f', border: '#1e4e7e' },
+      { label: 'EST. SAVINGS', val: formatMoney(lead.projectedSavings), color: '#00c6ea', bg: '#0a355f', border: '#1e4e7e' },
+      {
+        label: 'FUNDING GAP',
+        val: formatMoney(lead.fundingGap),
+        color: lead.fundingGap === 0 ? '#10b981' : '#f87171',
+        bg: lead.fundingGap === 0 ? '#064e3b' : '#450a0a',
+        border: lead.fundingGap === 0 ? '#10b981' : '#ef4444'
+      }
+    ];
+
+    stats.forEach((st, i) => {
+      const bx = barX + i * (boxW + boxGap);
+      doc.roundedRect(bx, boxY, boxW, boxH, 8).fillAndStroke(st.bg, st.border);
+      doc.font('Helvetica-Bold').fontSize(7.5).fillColor('#cbd5e1').text(st.label, bx, boxY + 9, {
+        width: boxW,
+        align: 'center'
+      });
+      doc.font('Helvetica-Bold').fontSize(16).fillColor(st.color).text(st.val, bx, boxY + 23, {
+        width: boxW,
+        align: 'center'
+      });
+    });
+
+    // Calculator Inputs Card
+    const inpY = cardY + cardH + 18;
+    const inpH = 124;
+    doc.roundedRect(M, inpY, CW, inpH, 10).fillAndStroke('#f5f8fc', '#e1e7f0');
+    doc
+      .font('Helvetica-Bold')
+      .fontSize(8.5)
+      .fillColor('#062a4d')
+      .text('YOUR CALCULATOR INPUTS', M + 16, inpY + 14, { characterSpacing: 1 });
+
+    const col2X = M + CW / 2 + 6;
+    doc.font('Helvetica').fontSize(9).fillColor('#475569').text("Child's Age: ", M + 16, inpY + 34, { continued: true });
+    doc.font('Helvetica-Bold').fillColor('#062a4d').text(`${lead.childAge} years old`);
+
+    doc.font('Helvetica').fontSize(9).fillColor('#475569').text('College Start Year: ', col2X, inpY + 34, { continued: true });
+    doc.font('Helvetica-Bold').fillColor('#062a4d').text(`${lead.startYear} (${lead.yearsToCollege} years away)`);
+
+    doc.font('Helvetica').fontSize(9).fillColor('#475569').text('Current Savings: ', M + 16, inpY + 52, { continued: true });
+    doc.font('Helvetica-Bold').fillColor('#062a4d').text(formatMoney(lead.currentSavings));
+
+    doc.font('Helvetica').fontSize(9).fillColor('#475569').text('Monthly Contribution: ', col2X, inpY + 52, { continued: true });
+    doc.font('Helvetica-Bold').fillColor('#062a4d').text(`${formatMoney(lead.monthlySavings)}/mo`);
+
+    doc.font('Helvetica').fontSize(9).fillColor('#475569').text('College Benchmark: ', M + 16, inpY + 70, { continued: true });
+    doc.font('Helvetica-Bold').fillColor('#062a4d').text(lead.benchmark);
+
+    doc.font('Helvetica').fontSize(9).fillColor('#475569').text('Biggest Concern: ', M + 16, inpY + 88, { continued: true });
+    doc.font('Helvetica-Bold').fillColor('#062a4d').text(lead.concern);
+
+    doc
+      .font('Helvetica-Oblique')
+      .fontSize(7.5)
+      .fillColor('#64748b')
+      .text(
+        '*This is a hypothetical illustration based on an assumed 6.0% illustrative annual rate of return (compounded monthly) and 3.5% yearly college-cost inflation. It is not a guarantee of future performance. Actual values will vary.',
+        M + 16,
+        inpY + 104,
+        { width: CW - 32 }
+      );
+
+    // Analysis Summary Box
+    const sumY = inpY + inpH + 16;
+    doc.roundedRect(M, sumY, CW, 76, 10).fillAndStroke('#fcf7ed', '#e8c97d');
+    doc
+      .font('Helvetica-Bold')
+      .fontSize(9)
+      .fillColor('#062a4d')
+      .text('Analysis Summary: ', M + 16, sumY + 14, { width: CW - 32, continued: true })
+      .font('Helvetica')
+      .fillColor('#334155')
+      .text(
+        `For your child starting college in ${lead.startYear}, projected 4-year tuition benchmark is ${formatMoney(
+          lead.targetCost
+        )}. At your planned savings rate, you are projected to accumulate ${formatMoney(
+          lead.projectedSavings
+        )}, leaving a projected funding gap of ${formatMoney(
+          lead.fundingGap
+        )}. Below is your complete side-by-side evaluation of how Traditional 529s and other savings plans, Trump Accounts, and the Flexible Life Insurance Option address this gap.`,
+        { lineGap: 2.5 }
+      );
+
+    drawFooter(1);
+
+    // ==================== PAGE 2 ====================
+    doc.addPage({ size: 'LETTER', margin: 0 });
+    drawSubHeader();
+
+    doc.font('Helvetica-Bold').fontSize(17).fillColor('#062a4d').text('The 3-Way Showdown Evaluation', M, 58);
+    doc
+      .font('Helvetica')
+      .fontSize(9.5)
+      .fillColor('#64748b')
+      .text('Traditional 529 / ESA vs. Trump Account vs. Flexible Life Insurance Option', M, 80);
+
+    const tableY = 104;
+    const cols = [104, 138, 134, 152];
+    const headers = [
+      'Decision Criteria',
+      '1. Traditional 529 / ESA',
+      '2. Trump Account',
+      '3. Flexible Life Insurance Option'
+    ];
+
+    // Header Row
+    let tx = M;
+    headers.forEach((h, idx) => {
+      doc.rect(tx, tableY, cols[idx], 26).fill(idx === 3 ? '#041426' : '#062a4d');
+      if (idx === 3) {
+        doc.rect(tx, tableY, cols[idx], 3).fill('#00c6ea');
+      }
+      doc
+        .font('Helvetica-Bold')
+        .fontSize(8)
+        .fillColor(idx === 3 ? '#5fe5fc' : '#ffffff')
+        .text(h, tx + 6, tableY + 8, { width: cols[idx] - 12 });
+      tx += cols[idx];
+    });
+
+    const rows = [
+      [
+        'Contribution Limits',
+        'High state maximums ($300k-$500k aggregate), subject to federal gift tax limits.',
+        'Strict government annual statutory cap ($5,000/yr). Strict eligibility rules.',
+        'Flexible funding structured to parent\'s cash flow & capacity.'
+      ],
+      [
+        'Tax-Deferred Growth & Distributions',
+        'Tax-free only for IRS-qualified education expenses.',
+        'Tax-advantaged for authorized educational/training uses only.',
+        'Tax-free cash-value growth & tax-free distributions via policy loans.'
+      ],
+      [
+        'FAFSA Financial Aid Impact',
+        'Counted as parental asset (assessed up to 5.64%/yr against student aid).',
+        'Expected to be counted as student/parent asset, potentially reducing aid.',
+        '100% EXEMPT from FAFSA formula. Does not reduce financial aid.'
+      ],
+      [
+        'Market Downside Protection',
+        'No downside protection. Market crashes right before college can severely cut savings.',
+        'Exposed to underlying federal investment portfolio risks.',
+        'Zero Downside Risk. Guaranteed annual floor protects all principal & gains.'
+      ],
+      [
+        'Withdrawal Restrictions',
+        'Strict. 10% federal penalty + income tax on earnings if used for non-college purposes.',
+        'Rigid rules on qualifying expenses and approved institutions.',
+        'Unrestricted. Use for college, first home, business launch, emergencies, and Life Events.'
+      ],
+      [
+        'Non-College Flexibility',
+        'Rigid. Can roll up to $35k to Roth IRA (after 15 yrs) or change beneficiary to family.',
+        'Locked into statutory career/education program rules.',
+        'Full Ownership. Parent owns and has control at all times. Lifetime financial asset.'
+      ],
+      [
+        'Family Protection & Death Benefit',
+        'None. Account balance only. If parent passes, funding ceases.',
+        'None. No life insurance protection component.',
+        'Self-Completing. Substantial tax-free death benefit ensures college is funded.'
+      ],
+      [
+        'Creditor & Asset Protection',
+        'Varies widely by state statute; limited federal bankruptcy protection.',
+        'Subject to statutory federal limits.',
+        'High statutory protection in most states for life insurance cash value.'
+      ],
+      [
+        'Tax-Free Policy Loans & Liquidity',
+        'Not permitted. Cannot borrow against a 529 account.',
+        'Not permitted. Funds locked until distribution eligibility.',
+        'Access cash value anytime via policy loans without IRS qualification triggers.'
+      ],
+      [
+        'Generational Wealth Transfer',
+        'Limited to changing account beneficiary across generations.',
+        'Strict beneficiary distribution rules upon maturity.',
+        'Transfers wealth income-tax-free to heirs via death benefit.'
+      ]
+    ];
+
+    let ry = tableY + 26;
+    const rowH = 59;
+    rows.forEach((r, rIdx) => {
+      const bg = rIdx % 2 === 0 ? '#ffffff' : '#f8fafc';
+      let cx = M;
+      r.forEach((cell, cIdx) => {
+        doc.rect(cx, ry, cols[cIdx], rowH).fill(cIdx === 3 ? '#eef9fc' : bg);
+        doc
+          .moveTo(cx, ry + rowH)
+          .lineTo(cx + cols[cIdx], ry + rowH)
+          .lineWidth(0.5)
+          .strokeColor('#e2e8f0')
+          .stroke();
+
+        doc
+          .font(cIdx === 0 || cIdx === 3 ? 'Helvetica-Bold' : 'Helvetica')
+          .fontSize(7.8)
+          .fillColor(cIdx === 0 || cIdx === 3 ? '#062a4d' : '#475569')
+          .text(cIdx === 3 ? '✓ ' + cell : cell, cx + 6, ry + 7, {
+            width: cols[cIdx] - 12,
+            lineGap: 1.5
+          });
+        cx += cols[cIdx];
+      });
+      ry += rowH;
+    });
+
+    drawFooter(2);
+
+    // ==================== PAGE 3 ====================
+    doc.addPage({ size: 'LETTER', margin: 0 });
+    drawSubHeader();
+
+    // Curiosity Insight
+    const ciY = 64;
+    doc.roundedRect(M, ciY, CW, 62, 8).fill('#edf9fc');
+    doc.rect(M, ciY, 4, 62).fill('#029bbb');
+    doc
+      .font('Helvetica-Bold')
+      .fontSize(9.5)
+      .fillColor('#062a4d')
+      .text('Curiosity Insight: ', M + 16, ciY + 14, { width: CW - 32, continued: true })
+      .font('Helvetica')
+      .fillColor('#1e293b')
+      .text(
+        'Did you know cash-value life insurance is completely exempt from the FAFSA financial aid formula, while 529s and other college saving plans, including Trump Accounts, are counted as parental assets (assessed up to 5.64%/yr against student aid)?',
+        { lineGap: 2 }
+      );
+
+    // Specialist CTA Card
+    const ctaY = 148;
+    const ctaH = 148;
+    doc.roundedRect(M, ctaY, CW, ctaH, 12).fillAndStroke('#062a4d', '#d4a034');
+    doc
+      .font('Helvetica-Bold')
+      .fontSize(16)
+      .fillColor('#ffffff')
+      .text('Review Your Score with a Licensed Specialist', M + 20, ctaY + 22, { width: CW - 40, align: 'center' });
+    doc
+      .font('Helvetica')
+      .fontSize(9.5)
+      .fillColor('#cbd5e1')
+      .text(
+        'Discover how to eliminate your projected funding shortfall while safeguarding your financial aid eligibility and shielding your assets from stock market losses.',
+        M + 40,
+        ctaY + 48,
+        { width: CW - 80, align: 'center', lineGap: 2 }
+      );
+
+    // Gold CTA Button (clickable link in PDF!)
+    const btnW = 220;
+    const btnH = 34;
+    const btnX = W / 2 - btnW / 2;
+    const btnY = ctaY + 86;
+    doc.roundedRect(btnX, btnY, btnW, btnH, 17).fill('#d4a034');
+    doc
+      .font('Helvetica-Bold')
+      .fontSize(10.5)
+      .fillColor('#041426')
+      .text('Schedule My Strategy Review  →', btnX, btnY + 11, {
+        width: btnW,
+        align: 'center',
+        link: lead.calendarUrl
+      });
+
+    doc
+      .font('Helvetica')
+      .fontSize(8)
+      .fillColor('#94a3b8')
+      .text('100% Free Consultation  •  Zero Obligation  •  Licensed Professionals', M, ctaY + 128, {
+        width: CW,
+        align: 'center'
+      });
+
+    // Direct contact line
+    doc
+      .font('Helvetica')
+      .fontSize(9.5)
+      .fillColor('#334155')
+      .text('Have questions or need immediate guidance? Call us directly at ', M, 316, { continued: true })
+      .font('Helvetica-Bold')
+      .fillColor('#062a4d')
+      .text(BRAND_PHONE, { continued: true })
+      .font('Helvetica')
+      .fillColor('#334155')
+      .text(' or email ')
+      .font('Helvetica-Bold')
+      .fillColor('#062a4d')
+      .text(BRAND_EMAIL + '.');
+
+    // Disclosures
+    doc
+      .font('Helvetica-Bold')
+      .fontSize(9)
+      .fillColor('#062a4d')
+      .text('REQUIRED COMPLIANCE & ILLUSTRATIVE DISCLOSURES', M, 362, { characterSpacing: 0.8 });
+
+    const discY = 380;
+    doc
+      .font('Helvetica-Bold')
+      .fontSize(8)
+      .fillColor('#334155')
+      .text('Hypothetical Illustration Notice: ', M, discY, { width: CW, continued: true })
+      .font('Helvetica')
+      .fillColor('#475569')
+      .text(
+        "This comparison and calculator tool provide hypothetical illustrations based on an assumed 6.0% illustrative annual rate of return. It is not a guarantee of future performance. Actual policy values and growth will vary based on premiums paid, policy charges, cost of insurance, and actual (non-guaranteed) performance. See your carrier's official policy illustration for guaranteed and non-guaranteed values.",
+        { lineGap: 2 }
+      );
+
+    doc.moveDown(0.7);
+    doc
+      .font('Helvetica-Bold')
+      .fillColor('#334155')
+      .text('Non-Guaranteed Features & Advice Limitation: ', { width: CW, continued: true })
+      .font('Helvetica')
+      .fillColor('#475569')
+      .text(
+        'BrightPath Legacy Wealth Corporation professionals hold insurance licenses. This campaign and report are governed by state insurance advertising rules (following NAIC Life Insurance Illustrations and Advertisements Regulations) and evaluate general structural features — flexibility, access, control, and tax treatment — rather than investment performance. This material does not constitute securities, investment, tax, or legal advice.',
+        { lineGap: 2 }
+      );
+
+    doc.moveDown(0.7);
+    doc
+      .font('Helvetica-Bold')
+      .fillColor('#334155')
+      .text('Tax Law & State Specificity: ', { width: CW, continued: true })
+      .font('Helvetica')
+      .fillColor('#475569')
+      .text(
+        'Federal and state tax laws, Trump Account statutory frameworks, 529 plan rules, and FAFSA guidelines are subject to legislative change. Tax-free distributions from life insurance assume the policy remains in force and is not a Modified Endowment Contract (MEC). Consult your qualified tax professional and licensed advisor for personalized guidance.',
+        { lineGap: 2 }
+      );
+
+    doc.moveDown(0.7);
+    doc
+      .font('Helvetica')
+      .fillColor('#475569')
+      .text(
+        'This material is for informational and educational purposes only and does not constitute tax, investment, or legal advice. BrightPath Legacy Wealth Corporation professionals hold state insurance licenses.',
+        { width: CW, lineGap: 2 }
+      );
+
+    drawFooter(3);
+    doc.end();
+  });
+}
+
+function buildEmailHtml(lead) {
+  const meta = getScoreMeta(lead.score);
+  return `<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Your College Funding Showdown Report is Ready</title>
+</head>
+<body style="margin:0;padding:0;background-color:#eef2f7;font-family:'Helvetica Neue',Helvetica,Arial,sans-serif;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#eef2f7;padding:28px 12px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="600" cellspacing="0" cellpadding="0" style="max-width:600px;width:100%;background-color:#ffffff;border-radius:14px;overflow:hidden;box-shadow:0 8px 28px rgba(4,20,38,0.12);">
+          <!-- Header -->
+          <tr>
+            <td align="center" style="background-color:#041426;padding:28px 24px;border-bottom:3px solid #d4a034;">
+              <div style="font-size:22px;font-weight:900;letter-spacing:1.2px;margin-bottom:6px;">
+                <span style="color:#ffffff;">BRIGHT</span><span style="color:#00c6ea;">PATH</span>
+                <span style="color:#d4a034;font-size:15px;margin-left:6px;">LEGACY WEALTH</span>
+              </div>
+              <div style="font-size:12px;color:#cbd5e1;font-style:italic;">
+                Empowering Every Child&rsquo;s Financial Future from Birth and Beyond
+              </div>
+            </td>
+          </tr>
+
+          <!-- Intro -->
+          <tr>
+            <td style="padding:30px 28px 16px;">
+              <h1 style="margin:0 0 14px;font-size:22px;color:#062a4d;line-height:1.3;">
+                Your College Funding Showdown Report is Ready
+              </h1>
+              <p style="margin:0 0 12px;font-size:15px;color:#334155;line-height:1.6;">
+                Hi <strong>${lead.firstName}</strong>,
+              </p>
+              <p style="margin:0 0 18px;font-size:15px;color:#334155;line-height:1.6;">
+                Thank you for completing the College Funding Showdown analysis. Your complete personalized report is attached to this email as a PDF. Here is a quick look at your results:
+              </p>
+
+              <!-- Scorecard -->
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#062a4d;border:2px solid #d4a034;border-radius:12px;margin-bottom:20px;">
+                <tr>
+                  <td align="center" style="padding:22px 18px;">
+                    <div style="font-size:11px;font-weight:800;letter-spacing:1.5px;color:#f3c04a;text-transform:uppercase;margin-bottom:8px;">
+                      YOUR TRAJECTORY SCORECARD
+                    </div>
+                    <div style="font-size:22px;font-weight:900;color:#ffffff;margin-bottom:6px;">
+                      Readiness Score: <span style="color:#f3c04a;">${lead.score} / 100</span>
+                    </div>
+                    <div style="font-size:13px;font-weight:700;color:${meta.color};margin-bottom:18px;">
+                      ${meta.label}
+                    </div>
+                    <table role="presentation" width="100%" cellspacing="0" cellpadding="6">
+                      <tr>
+                        <td width="33%" align="center" style="background:#0a355f;border-radius:8px;padding:12px 6px;">
+                          <div style="font-size:10px;color:#cbd5e1;font-weight:700;letter-spacing:0.5px;">TARGET COST</div>
+                          <div style="font-size:18px;color:#ffffff;font-weight:900;margin-top:4px;">${formatMoney(lead.targetCost)}</div>
+                        </td>
+                        <td width="33%" align="center" style="background:#0a355f;border-radius:8px;padding:12px 6px;">
+                          <div style="font-size:10px;color:#cbd5e1;font-weight:700;letter-spacing:0.5px;">EST. SAVINGS</div>
+                          <div style="font-size:18px;color:#00c6ea;font-weight:900;margin-top:4px;">${formatMoney(lead.projectedSavings)}</div>
+                        </td>
+                        <td width="33%" align="center" style="background:${lead.fundingGap === 0 ? '#064e3b' : '#450a0a'};border-radius:8px;padding:12px 6px;">
+                          <div style="font-size:10px;color:#cbd5e1;font-weight:700;letter-spacing:0.5px;">FUNDING GAP</div>
+                          <div style="font-size:18px;color:${lead.fundingGap === 0 ? '#10b981' : '#f87171'};font-weight:900;margin-top:4px;">${formatMoney(lead.fundingGap)}</div>
+                        </td>
+                      </tr>
+                    </table>
+                  </td>
+                </tr>
+              </table>
+
+              <p style="margin:0 0 20px;font-size:14.5px;color:#334155;line-height:1.6;">
+                Open the attached PDF for your full trajectory breakdown and the complete 3-way showdown comparison of Traditional 529s, Trump Accounts, and the Flexible Life Insurance Option.
+              </p>
+
+              <!-- CTA Card -->
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color:#062a4d;border:2px solid #d4a034;border-radius:12px;margin-bottom:22px;">
+                <tr>
+                  <td align="center" style="padding:24px 20px;">
+                    <div style="font-size:18px;font-weight:800;color:#ffffff;margin-bottom:8px;">
+                      Review Your Score with a Licensed Specialist
+                    </div>
+                    <div style="font-size:13.5px;color:#cbd5e1;line-height:1.5;margin-bottom:18px;">
+                      Discover how to eliminate your projected funding shortfall while safeguarding your financial aid eligibility and shielding your assets from stock market losses.
+                    </div>
+                    <a href="${lead.calendarUrl}" style="display:inline-block;background-color:#f3c04a;color:#041426;font-size:14px;font-weight:800;text-decoration:none;padding:12px 26px;border-radius:50px;">
+                      Schedule My Strategy Review &rarr;
+                    </a>
+                    <div style="font-size:11px;color:#94a3b8;margin-top:12px;">
+                      100% Free Consultation &bull; Zero Obligation &bull; Licensed Professionals
+                    </div>
+                  </td>
+                </tr>
+              </table>
+
+              <p style="margin:0 0 14px;font-size:14px;color:#334155;line-height:1.6;">
+                Have questions or need immediate guidance? Call us directly at <a href="tel:3018721151" style="color:#062a4d;font-weight:700;text-decoration:none;">${BRAND_PHONE}</a> or reply directly to this email.
+              </p>
+              <p style="margin:0;font-size:14px;color:#334155;line-height:1.6;">
+                Warm regards,<br />
+                <strong style="color:#062a4d;">BrightPath Legacy Wealth Corporation</strong>
+              </p>
+            </td>
+          </tr>
+
+          <!-- Footer -->
+          <tr>
+            <td align="center" style="background-color:#041426;padding:20px 24px;font-size:11px;color:#94a3b8;line-height:1.55;">
+              <p style="margin:0 0 8px;">
+                *This is a hypothetical illustration based on an assumed 6.0% illustrative annual rate of return. It is not a guarantee of future performance. Actual values will vary.
+              </p>
+              <p style="margin:0 0 10px;">
+                This material is for informational and educational purposes only and does not constitute tax, investment, or legal advice. BrightPath Legacy Wealth Corporation professionals hold state insurance licenses.
+              </p>
+              <p style="margin:0;color:#cbd5e1;">
+                &copy; ${new Date().getFullYear()} BrightPath Legacy Wealth Corporation &bull;
+                <a href="tel:3018721151" style="color:#00c6ea;text-decoration:none;">${BRAND_PHONE}</a> &bull;
+                <a href="mailto:${BRAND_EMAIL}" style="color:#00c6ea;text-decoration:none;">${BRAND_EMAIL}</a>
+              </p>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`;
+}
+
+module.exports = async function handler(req, res) {
+  // CORS headers
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+
+  if (req.method === 'OPTIONS') {
+    return res.status(200).end();
+  }
+
+  // Optional browser preview: GET /api/send-report?preview=pdf
+  if (req.method === 'GET' && req.query && req.query.preview === 'pdf') {
+    const sampleLead = extractLeadData({
+      first_name: 'Khalid',
+      last_name: 'Mehmood',
+      email: 'preview@example.com',
+      child_age: 5,
+      current_savings: 15000,
+      monthly_savings: 875
+    });
+    const pdfBuffer = await generateReportPDF(sampleLead);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', 'inline; filename="BrightPath-College-Funding-Showdown-Report.pdf"');
+    return res.status(200).send(pdfBuffer);
+  }
+
+  if (req.method !== 'POST') {
+    return res.status(200).json({ ok: true, service: 'BrightPath Report API', status: 'ready' });
+  }
+
+  try {
+    const lead = extractLeadData(req.body || {});
+    if (!lead.email) {
+      return res.status(400).json({ ok: false, error: 'Missing recipient email address' });
+    }
+
+    const gmailUser = process.env.GMAIL_USER;
+    const gmailPass = process.env.GMAIL_APP_PASSWORD;
+
+    if (!gmailUser || !gmailPass) {
+      return res.status(500).json({
+        ok: false,
+        error: 'GMAIL_USER or GMAIL_APP_PASSWORD environment variables are not configured in Vercel.'
+      });
+    }
+
+    const pdfBuffer = await generateReportPDF(lead);
+    const htmlBody = buildEmailHtml(lead);
+
+    const transporter = nodemailer.createTransport({
+      service: 'gmail',
+      auth: {
+        user: gmailUser,
+        pass: gmailPass
+      }
+    });
+
+    const info = await transporter.sendMail({
+      from: `"BrightPath Legacy Wealth" <${gmailUser}>`,
+      to: lead.email,
+      replyTo: gmailUser,
+      subject: 'Your College Funding Showdown Report is Ready',
+      html: htmlBody,
+      attachments: [
+        {
+          filename: 'BrightPath-College-Funding-Showdown-Report.pdf',
+          content: pdfBuffer,
+          contentType: 'application/pdf'
+        }
+      ]
+    });
+
+    return res.status(200).json({
+      ok: true,
+      to: lead.email,
+      score: lead.score,
+      targetCost: lead.targetCost,
+      projectedSavings: lead.projectedSavings,
+      fundingGap: lead.fundingGap,
+      messageId: info.messageId
+    });
+  } catch (err) {
+    console.error('send-report error:', err);
+    return res.status(500).json({
+      ok: false,
+      error: err.message || 'Failed to generate or send report'
+    });
+  }
+};

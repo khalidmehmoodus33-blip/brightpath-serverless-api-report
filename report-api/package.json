@@ -1,0 +1,10 @@
+{
+  "name": "brightpath-report-api",
+  "version": "1.0.0",
+  "description": "BrightPath Legacy Wealth - College Funding Showdown PDF & Email Report API for GoHighLevel WF1",
+  "private": true,
+  "dependencies": {
+    "nodemailer": "^6.9.16",
+    "pdfkit": "^0.15.1"
+  }
+}
