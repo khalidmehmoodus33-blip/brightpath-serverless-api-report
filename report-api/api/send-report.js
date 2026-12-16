@@ -1,5 +1,9 @@
+const path = require('path');
+const fs = require('fs');
 const PDFDocument = require('pdfkit');
 const nodemailer = require('nodemailer');
+
+const LOGO_PATH = path.join(__dirname, 'logo.png');
 
 const DEFAULT_CALENDAR_URL =
   process.env.CALENDAR_LINK ||
@@ -185,36 +189,43 @@ function generateReportPDF(lead) {
     };
 
     // ==================== PAGE 1 ====================
-    doc.rect(0, 0, W, 108).fill('#041426');
-    doc.rect(0, 108, W, 3).fill('#d4a034');
+    doc.rect(0, 0, W, 142).fill('#041426');
+    doc.rect(0, 142, W, 3).fill('#d4a034');
 
-    doc.font('Helvetica-Bold').fontSize(20).fillColor('#ffffff').text('BRIGHT', 0, 32, {
-      width: W,
-      align: 'center'
-    });
-    // Overlay styled lockup
-    doc.rect(0, 26, W, 30).fill('#041426');
+    // Centered Logo Emblem in Header
+    if (fs.existsSync(LOGO_PATH)) {
+      const logoW = 84;
+      const logoH = 68;
+      const logoX = W / 2 - logoW / 2;
+      const logoY = 14;
+      doc.save();
+      doc.roundedRect(logoX, logoY, logoW, logoH, 10).clip();
+      doc.image(LOGO_PATH, logoX, logoY, { width: logoW, height: logoH });
+      doc.restore();
+      doc.roundedRect(logoX, logoY, logoW, logoH, 10).lineWidth(1.2).strokeColor('#d4a034').stroke();
+    }
+
     const titleX = W / 2 - 115;
-    doc.font('Helvetica-Bold').fontSize(19).fillColor('#ffffff').text('BRIGHT', titleX, 32, { continued: true });
+    doc.font('Helvetica-Bold').fontSize(17).fillColor('#ffffff').text('BRIGHT', titleX, 92, { continued: true });
     doc.fillColor('#00c6ea').text('PATH  ', { continued: true });
-    doc.fillColor('#d4a034').fontSize(13).text('LEGACY WEALTH');
+    doc.fillColor('#d4a034').fontSize(12).text('LEGACY WEALTH');
 
     doc
       .font('Helvetica-Oblique')
       .fontSize(9.5)
       .fillColor('#cbd5e1')
-      .text("Empowering Every Child's Financial Future from Birth and Beyond", 0, 62, {
+      .text("Empowering Every Child's Financial Future from Birth and Beyond", 0, 116, {
         width: W,
         align: 'center'
       });
 
     // Title block
-    doc.font('Helvetica-Bold').fontSize(19).fillColor('#062a4d').text('Your College Funding Showdown Report', M, 128);
+    doc.font('Helvetica-Bold').fontSize(19).fillColor('#062a4d').text('Your College Funding Showdown Report', M, 158);
     doc
       .font('Helvetica')
       .fontSize(9.5)
       .fillColor('#475569')
-      .text(`Prepared for: `, M, 154, { continued: true })
+      .text(`Prepared for: `, M, 184, { continued: true })
       .font('Helvetica-Bold')
       .fillColor('#062a4d')
       .text(`${lead.fullName}`, { continued: true })
@@ -229,26 +240,26 @@ function generateReportPDF(lead) {
       .text(
         'Thank you for completing the College Funding Showdown analysis. Below is your personalized trajectory breakdown and 3-way showdown comparison.',
         M,
-        173,
+        202,
         { width: CW, lineGap: 2 }
       );
 
     // Trajectory Scorecard Dark Card
-    const cardY = 212;
-    const cardH = 228;
+    const cardY = 238;
+    const cardH = 224;
     doc.roundedRect(M, cardY, CW, cardH, 12).fillAndStroke('#062a4d', '#d4a034');
 
     doc
       .font('Helvetica-Bold')
       .fontSize(9)
       .fillColor('#f3c04a')
-      .text('YOUR TRAJECTORY SCORECARD', M, cardY + 18, { width: CW, align: 'center', characterSpacing: 1.5 });
+      .text('YOUR TRAJECTORY SCORECARD', M, cardY + 16, { width: CW, align: 'center', characterSpacing: 1.5 });
 
     doc
       .font('Helvetica-Bold')
       .fontSize(19)
       .fillColor('#ffffff')
-      .text(`Readiness Score: `, M + 150, cardY + 38, { continued: true })
+      .text(`Readiness Score: `, M + 150, cardY + 35, { continued: true })
       .fillColor('#f3c04a')
       .text(`${lead.score} / 100`);
 
@@ -256,7 +267,7 @@ function generateReportPDF(lead) {
       .font('Helvetica-Bold')
       .fontSize(11)
       .fillColor(meta.color)
-      .text(meta.label, M + 20, cardY + 66, { width: CW - 40, align: 'center' });
+      .text(meta.label, M + 20, cardY + 62, { width: CW - 40, align: 'center' });
 
     doc
       .font('Helvetica')
@@ -265,14 +276,14 @@ function generateReportPDF(lead) {
       .text(
         'Your current trajectory leaves you exposed to market drops and tuition inflation shortfalls.',
         M + 20,
-        cardY + 84,
+        cardY + 79,
         { width: CW - 40, align: 'center' }
       );
 
-    // 4-Segment Score Bar
+    // 4-Segment Score Bar with Rounded Corners
     const barX = M + 24;
     const barW = CW - 48;
-    const barY = cardY + 124;
+    const barY = cardY + 118;
     const barH = 26;
     const segs = [
       { w: barW * 0.49, color: '#dc2626', range: '0 - 49', name: 'Critical Gap' },
@@ -281,6 +292,8 @@ function generateReportPDF(lead) {
       { w: barW * 0.16, color: '#10b981', range: '85 - 100', name: 'Fully Shielded' }
     ];
 
+    doc.save();
+    doc.roundedRect(barX, barY, barW, barH, 8).clip();
     let curX = barX;
     segs.forEach((s) => {
       doc.rect(curX, barY, s.w, barH).fill(s.color);
@@ -294,21 +307,28 @@ function generateReportPDF(lead) {
       });
       curX += s.w;
     });
+    doc.restore();
 
-    // Dynamic Score Pointer Pill
+    // Dynamic Score Pointer Pill + Downward Triangle
     const clampedScore = Math.max(4, Math.min(96, lead.score));
     const ptrX = barX + (clampedScore / 100) * barW;
     const pillW = 68;
     const pillX = Math.max(barX, Math.min(barX + barW - pillW, ptrX - pillW / 2));
-    doc.roundedRect(pillX, barY - 22, pillW, 17, 8).fill('#f3c04a');
+    doc.roundedRect(pillX, barY - 24, pillW, 17, 8).fill('#f3c04a');
+    doc
+      .moveTo(ptrX - 4, barY - 7)
+      .lineTo(ptrX + 4, barY - 7)
+      .lineTo(ptrX, barY - 2)
+      .closePath()
+      .fill('#f3c04a');
     doc
       .font('Helvetica-Bold')
       .fontSize(8)
       .fillColor('#041426')
-      .text(`My Score: ${lead.score}`, pillX, barY - 17, { width: pillW, align: 'center' });
+      .text(`My Score: ${lead.score}`, pillX, barY - 19, { width: pillW, align: 'center' });
 
     // 3 Stat Boxes
-    const boxY = cardY + 162;
+    const boxY = cardY + 156;
     const boxGap = 12;
     const boxW = (barW - boxGap * 2) / 3;
     const boxH = 50;
@@ -337,33 +357,34 @@ function generateReportPDF(lead) {
       });
     });
 
-    // Calculator Inputs Card
-    const inpY = cardY + cardH + 18;
-    const inpH = 124;
+    // Calculator Inputs Card with Gold Left Accent Bar
+    const inpY = cardY + cardH + 16;
+    const inpH = 120;
     doc.roundedRect(M, inpY, CW, inpH, 10).fillAndStroke('#f5f8fc', '#e1e7f0');
+    doc.rect(M, inpY + 6, 3.5, inpH - 12).fill('#d4a034');
     doc
       .font('Helvetica-Bold')
       .fontSize(8.5)
       .fillColor('#062a4d')
-      .text('YOUR CALCULATOR INPUTS', M + 16, inpY + 14, { characterSpacing: 1 });
+      .text('YOUR CALCULATOR INPUTS', M + 16, inpY + 12, { characterSpacing: 1 });
 
     const col2X = M + CW / 2 + 6;
-    doc.font('Helvetica').fontSize(9).fillColor('#475569').text("Child's Age: ", M + 16, inpY + 34, { continued: true });
+    doc.font('Helvetica').fontSize(9).fillColor('#475569').text("Child's Age: ", M + 16, inpY + 31, { continued: true });
     doc.font('Helvetica-Bold').fillColor('#062a4d').text(`${lead.childAge} years old`);
 
-    doc.font('Helvetica').fontSize(9).fillColor('#475569').text('College Start Year: ', col2X, inpY + 34, { continued: true });
+    doc.font('Helvetica').fontSize(9).fillColor('#475569').text('College Start Year: ', col2X, inpY + 31, { continued: true });
     doc.font('Helvetica-Bold').fillColor('#062a4d').text(`${lead.startYear} (${lead.yearsToCollege} years away)`);
 
-    doc.font('Helvetica').fontSize(9).fillColor('#475569').text('Current Savings: ', M + 16, inpY + 52, { continued: true });
+    doc.font('Helvetica').fontSize(9).fillColor('#475569').text('Current Savings: ', M + 16, inpY + 49, { continued: true });
     doc.font('Helvetica-Bold').fillColor('#062a4d').text(formatMoney(lead.currentSavings));
 
-    doc.font('Helvetica').fontSize(9).fillColor('#475569').text('Monthly Contribution: ', col2X, inpY + 52, { continued: true });
+    doc.font('Helvetica').fontSize(9).fillColor('#475569').text('Monthly Contribution: ', col2X, inpY + 49, { continued: true });
     doc.font('Helvetica-Bold').fillColor('#062a4d').text(`${formatMoney(lead.monthlySavings)}/mo`);
 
-    doc.font('Helvetica').fontSize(9).fillColor('#475569').text('College Benchmark: ', M + 16, inpY + 70, { continued: true });
+    doc.font('Helvetica').fontSize(9).fillColor('#475569').text('College Benchmark: ', M + 16, inpY + 67, { continued: true });
     doc.font('Helvetica-Bold').fillColor('#062a4d').text(lead.benchmark);
 
-    doc.font('Helvetica').fontSize(9).fillColor('#475569').text('Biggest Concern: ', M + 16, inpY + 88, { continued: true });
+    doc.font('Helvetica').fontSize(9).fillColor('#475569').text('Biggest Concern: ', M + 16, inpY + 85, { continued: true });
     doc.font('Helvetica-Bold').fillColor('#062a4d').text(lead.concern);
 
     doc
@@ -373,18 +394,18 @@ function generateReportPDF(lead) {
       .text(
         '*This is a hypothetical illustration based on an assumed 6.0% illustrative annual rate of return (compounded monthly) and 3.5% yearly college-cost inflation. It is not a guarantee of future performance. Actual values will vary.',
         M + 16,
-        inpY + 104,
+        inpY + 100,
         { width: CW - 32 }
       );
 
     // Analysis Summary Box
-    const sumY = inpY + inpH + 16;
+    const sumY = inpY + inpH + 14;
     doc.roundedRect(M, sumY, CW, 76, 10).fillAndStroke('#fcf7ed', '#e8c97d');
     doc
       .font('Helvetica-Bold')
       .fontSize(9)
       .fillColor('#062a4d')
-      .text('Analysis Summary: ', M + 16, sumY + 14, { width: CW - 32, continued: true })
+      .text('Analysis Summary: ', M + 16, sumY + 13, { width: CW - 32, continued: true })
       .font('Helvetica')
       .fillColor('#334155')
       .text(
@@ -409,13 +430,13 @@ function generateReportPDF(lead) {
       .font('Helvetica')
       .fontSize(9.5)
       .fillColor('#64748b')
-      .text('Traditional 529 / ESA vs. Trump Account vs. Flexible Life Insurance Option', M, 80);
+      .text('Traditional 529 & Other Savings Plans vs. Trump Account vs. Flexible Life Insurance Option', M, 80);
 
     const tableY = 104;
     const cols = [104, 138, 134, 152];
     const headers = [
       'Decision Criteria',
-      '1. Traditional 529 / ESA',
+      '1. Traditional 529 & Other Plans',
       '2. Trump Account',
       '3. Flexible Life Insurance Option'
     ];
@@ -512,14 +533,35 @@ function generateReportPDF(lead) {
           .strokeColor('#e2e8f0')
           .stroke();
 
-        doc
-          .font(cIdx === 0 || cIdx === 3 ? 'Helvetica-Bold' : 'Helvetica')
-          .fontSize(7.8)
-          .fillColor(cIdx === 0 || cIdx === 3 ? '#062a4d' : '#475569')
-          .text(cIdx === 3 ? '✓ ' + cell : cell, cx + 6, ry + 7, {
-            width: cols[cIdx] - 12,
-            lineGap: 1.5
-          });
+        if (cIdx === 3) {
+          // Crisp cyan vector checkmark matching original
+          doc
+            .save()
+            .moveTo(cx + 6, ry + 11)
+            .lineTo(cx + 8.5, ry + 13.5)
+            .lineTo(cx + 13, ry + 8)
+            .lineWidth(1.5)
+            .strokeColor('#029bbb')
+            .stroke()
+            .restore();
+          doc
+            .font('Helvetica-Bold')
+            .fontSize(7.8)
+            .fillColor('#062a4d')
+            .text(cell, cx + 17, ry + 7, {
+              width: cols[cIdx] - 22,
+              lineGap: 1.5
+            });
+        } else {
+          doc
+            .font(cIdx === 0 ? 'Helvetica-Bold' : 'Helvetica')
+            .fontSize(7.8)
+            .fillColor(cIdx === 0 ? '#062a4d' : '#475569')
+            .text(cell, cx + 6, ry + 7, {
+              width: cols[cIdx] - 12,
+              lineGap: 1.5
+            });
+        }
         cx += cols[cIdx];
       });
       ry += rowH;
@@ -607,6 +649,14 @@ function generateReportPDF(lead) {
       .font('Helvetica-Bold')
       .fillColor('#062a4d')
       .text(BRAND_EMAIL + '.');
+
+    // Divider line above Disclosures
+    doc
+      .moveTo(M, 348)
+      .lineTo(W - M, 348)
+      .lineWidth(0.75)
+      .strokeColor('#e2e8f0')
+      .stroke();
 
     // Disclosures
     doc
