@@ -10,7 +10,7 @@ const DEFAULT_CALENDAR_URL =
   'https://api.leadconnectorhq.com/widget/booking/PzUH7nCMJVUjd8qqilJ6';
 
 const BRAND_PHONE = '(301) 872-1151';
-const BRAND_EMAIL = 'brightpathlegacywealth@gmail.com';
+const BRAND_EMAIL = 'brightpathlegacywealthllc@gmail.com';
 
 function parseNum(val, fallback = 0) {
   if (val === undefined || val === null || val === '') return fallback;
@@ -221,17 +221,18 @@ function generateReportPDF(lead) {
 
     // Title block
     doc.font('Helvetica-Bold').fontSize(19).fillColor('#062a4d').text('Your College Funding Showdown Report', M, 158);
-    doc
-      .font('Helvetica')
-      .fontSize(9.5)
-      .fillColor('#475569')
-      .text(`Prepared for: `, M, 184, { continued: true })
-      .font('Helvetica-Bold')
-      .fillColor('#062a4d')
-      .text(`${lead.fullName}`, { continued: true })
-      .font('Helvetica')
-      .fillColor('#475569')
-      .text(`  •  ${lead.dateStr}`);
+    const prepLabel = 'Prepared for: ';
+    const prepName = String(lead.fullName || 'Valued Family').replace(/\s+/g, ' ').trim();
+    const prepDate = `  •  ${lead.dateStr}`;
+    let prepX = M;
+    doc.font('Helvetica').fontSize(9.5).fillColor('#475569');
+    doc.text(prepLabel, prepX, 184, { lineBreak: false });
+    prepX += doc.widthOfString(prepLabel);
+    doc.font('Helvetica-Bold').fontSize(9.5).fillColor('#062a4d');
+    doc.text(prepName, prepX, 184, { lineBreak: false });
+    prepX += doc.widthOfString(prepName);
+    doc.font('Helvetica').fontSize(9.5).fillColor('#475569');
+    doc.text(prepDate, prepX, 184, { lineBreak: false });
 
     doc
       .font('Helvetica')
