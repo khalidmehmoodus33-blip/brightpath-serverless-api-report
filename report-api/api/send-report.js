@@ -7,14 +7,86 @@ const LOGO_PATH = path.join(__dirname, 'logo.png');
 
 const DEFAULT_CALENDAR_URL =
   process.env.CALENDAR_LINK ||
-  'https://api.leadconnectorhq.com/widget/booking/PzUH7nCMJVUjd8qqilJ6';
+  'https://api.leadconnectorhq.com/widget/booking/PzUH7nCMJVUjd8qqiLJ6';
 
 const BRAND_PHONE = '(301) 872-1151';
 const BRAND_EMAIL = 'brightpathlegacywealthllc@gmail.com';
 
+const BENCHMARKS = [
+  { cost: 110000, label: 'In-State 4-Year Public University ($110,000 total)' },
+  { cost: 180000, label: 'Out-of-State 4-Year Public University ($180,000 total)' },
+  { cost: 240000, label: 'Private 4-Year Non-Profit College ($240,000 total)' },
+  { cost: 350000, label: 'Elite Private / Healthcare Pre-Med ($350,000 total)' }
+];
+
+function isUsable(val) {
+  if (val === undefined || val === null) return false;
+  if (typeof val === 'string') {
+    const trimmed = val.trim();
+    if (trimmed === '' || /^\{\{.*\}\}$/.test(trimmed)) return false;
+  }
+  return true;
+}
+
+function normalizeKey(key) {
+  return String(key).toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
+function buildNormalizedMap(obj) {
+  const map = {};
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return map;
+  for (const [k, v] of Object.entries(obj)) {
+    if (isUsable(v)) {
+      const nk = normalizeKey(k);
+      if (nk && !(nk in map)) {
+        map[nk] = v;
+      }
+    }
+  }
+  return map;
+}
+
+function findBenchmarkByCost(cost) {
+  const num = Number(cost);
+  if (!Number.isFinite(num) || num <= 0) return null;
+  let best = null;
+  let bestRatioDiff = Infinity;
+  for (const b of BENCHMARKS) {
+    const ratioDiff = Math.abs(num - b.cost) / b.cost;
+    if (ratioDiff <= 0.05 && ratioDiff < bestRatioDiff) {
+      best = b.label;
+      bestRatioDiff = ratioDiff;
+    }
+  }
+  return best;
+}
+
+function resolveBenchmark(rawBenchmark, benchmarkCost, targetCost, yearsToCollege) {
+  if (isUsable(rawBenchmark)) {
+    const str = String(rawBenchmark).trim();
+    if (/^\$?\s*[\d,]+(?:\.\d+)?\s*$/.test(str)) {
+      const byCost = findBenchmarkByCost(parseNum(str, 0));
+      if (byCost) return byCost;
+    } else {
+      return str;
+    }
+  }
+  if (benchmarkCost > 0) {
+    const byCost = findBenchmarkByCost(benchmarkCost);
+    if (byCost) return byCost;
+  }
+  if (targetCost > 0 && yearsToCollege > 0) {
+    const inferredBase = targetCost / Math.pow(1.035, yearsToCollege);
+    const byInferred = findBenchmarkByCost(inferredBase);
+    if (byInferred) return byInferred;
+  }
+  return BENCHMARKS[0].label;
+}
+
 function parseNum(val, fallback = 0) {
-  if (val === undefined || val === null || val === '') return fallback;
+  if (!isUsable(val)) return fallback;
   const cleaned = String(val).replace(/[^0-9.-]/g, '');
+  if (cleaned === '') return fallback;
   const n = Number(cleaned);
   return Number.isFinite(n) ? n : fallback;
 }
@@ -54,42 +126,80 @@ function getScoreMeta(score) {
 }
 
 function extractLeadData(body = {}) {
-  const cd = body.customData || {};
+  const safeBody = body && typeof body === 'object' ? body : {};
+  const cd = safeBody.customData && typeof safeBody.customData === 'object' ? safeBody.customData : {};
+  const contact = safeBody.contact && typeof safeBody.contact === 'object' ? safeBody.contact : {};
+  const sources = [
+    { raw: cd, norm: buildNormalizedMap(cd) },
+    { raw: safeBody, norm: buildNormalizedMap(safeBody) },
+    { raw: contact, norm: buildNormalizedMap(contact) }
+  ];
+
   const pick = (...keys) => {
-    for (const k of keys) {
-      if (body[k] !== undefined && body[k] !== '') return body[k];
-      if (cd[k] !== undefined && cd[k] !== '') return cd[k];
+    for (const src of sources) {
+      for (const k of keys) {
+        if (Object.prototype.hasOwnProperty.call(src.raw, k) && isUsable(src.raw[k])) {
+          return src.raw[k];
+        }
+      }
+      for (const k of keys) {
+        const nk = normalizeKey(k);
+        if (nk && Object.prototype.hasOwnProperty.call(src.norm, nk)) {
+          return src.norm[nk];
+        }
+      }
     }
     return '';
   };
 
-  const firstName = String(pick('first_name', 'firstName', 'name') || 'Valued Parent')
+  const firstName = String(pick('first_name', 'firstName', 'name', 'full_name', 'fullName') || 'Valued Parent')
     .trim()
     .split(/\s+/)[0];
   const lastName = String(pick('last_name', 'lastName') || '').trim();
-  const fullName = String(pick('full_name', 'name') || `${firstName} ${lastName}`).trim();
+  const explicitFullName = pick('full_name', 'fullName', 'name');
+  const fullName = String(isUsable(explicitFullName) ? explicitFullName : `${firstName} ${lastName}`).trim();
   const email = String(pick('email', 'contact_email') || '').trim();
 
-  const childAge = parseNum(pick('child_age', 'childAge'), 5);
-  const yearsToCollege = Math.max(1, parseNum(pick('years_to_college', 'yearsToCollege'), Math.max(1, 18 - childAge)));
-  const startYear = new Date().getFullYear() + yearsToCollege;
+  const childAge = parseNum(pick('child_age', 'childAge', 'childs_age'), 5);
+  const currentYear = new Date().getFullYear();
+  const rawYears = pick('years_to_college', 'yearsToCollege', 'years_left');
+  const rawStartYear = pick('college_start_year', 'collegeStartYear', 'start_year', 'startYear');
+  const parsedYears = parseNum(rawYears, -1);
+  const parsedStartYear = parseNum(rawStartYear, 0);
+
+  let yearsToCollege;
+  let startYear;
+  if (isUsable(rawYears) && parsedYears >= 1) {
+    yearsToCollege = Math.max(1, Math.round(parsedYears));
+    startYear = isUsable(rawStartYear) && parsedStartYear > currentYear
+      ? Math.round(parsedStartYear)
+      : currentYear + yearsToCollege;
+  } else if (isUsable(rawStartYear) && parsedStartYear > currentYear) {
+    startYear = Math.round(parsedStartYear);
+    yearsToCollege = Math.max(1, startYear - currentYear);
+  } else {
+    yearsToCollege = Math.max(1, 18 - childAge);
+    startYear = currentYear + yearsToCollege;
+  }
 
   const currentSavings = parseNum(pick('current_savings', 'currentSavings'), 15000);
-  const monthlySavings = parseNum(pick('monthly_savings', 'monthlySavings'), 350);
+  const monthlySavings = parseNum(pick('monthly_savings', 'monthlySavings', 'monthly_contribution', 'monthlyContribution'), 350);
+  const benchmarkCost = parseNum(pick('benchmark_cost', 'benchmarkCost', 'base_cost', 'baseCost'), 0);
 
-  let targetCost = parseNum(pick('target_cost', 'targetCost'), 0);
-  let projectedSavings = parseNum(pick('projected_savings', 'projectedSavings'), 0);
-  let fundingGap = parseNum(pick('savings_gap', 'funding_gap', 'gap'), -1);
-  let score = parseNum(pick('funding_score', 'score'), -1);
+  let targetCost = parseNum(pick('target_cost', 'targetCost', 'estimated_4_year_cost'), -1);
+  let projectedSavings = parseNum(pick('projected_savings', 'projectedSavings', 'est_savings'), -1);
+  let fundingGap = parseNum(pick('funding_gap', 'fundingGap', 'savings_gap', 'savingsGap', 'gap'), -1);
+  let score = parseNum(pick('funding_score', 'fundingScore', 'score', 'readiness_score'), -1);
 
   // Fallback calculation if GHL didn't pass pre-computed totals
   if (targetCost <= 0) {
-    targetCost = Math.round(110000 * Math.pow(1.035, yearsToCollege));
+    const baseCost = benchmarkCost > 0 ? benchmarkCost : 110000;
+    targetCost = Math.round(baseCost * Math.pow(1.035, yearsToCollege));
   }
-  if (projectedSavings <= 0) {
+  if (projectedSavings < 0) {
+    const fvCurrent = currentSavings * Math.pow(1 + 0.06, yearsToCollege);
     const r = 0.06 / 12;
     const n = yearsToCollege * 12;
-    const fvCurrent = currentSavings * Math.pow(1 + r, n);
     const fvMonthly = monthlySavings * ((Math.pow(1 + r, n) - 1) / r);
     projectedSavings = Math.round(fvCurrent + fvMonthly);
   }
@@ -97,14 +207,23 @@ function extractLeadData(body = {}) {
     fundingGap = Math.max(0, targetCost - projectedSavings);
   }
   if (score < 0) {
-    score = Math.min(100, Math.max(15, Math.round((projectedSavings / Math.max(1, targetCost)) * 100)));
+    const fundedRatio = Math.min(1.2, projectedSavings / Math.max(1, targetCost));
+    score = Math.max(
+      20,
+      Math.min(96, Math.round(fundedRatio * 75 + Math.min(20, (monthlySavings / 500) * 15) + Math.min(10, yearsToCollege)))
+    );
   }
 
-  const benchmark =
-    String(pick('college_benchmark', 'benchmark', 'target_school') || 'In-State 4-Year Public University ($110,000 total)');
-  const concern =
-    String(pick('biggest_concern', 'concern') || 'Market volatility wiping out savings right before college');
-  const calendarUrl = String(pick('calendar_link', 'calendarUrl') || DEFAULT_CALENDAR_URL);
+  const benchmark = resolveBenchmark(
+    pick('college_benchmark', 'collegeBenchmark', 'school_type', 'schoolType', 'benchmark', 'target_school', 'targetSchool'),
+    benchmarkCost,
+    targetCost,
+    yearsToCollege
+  );
+  const concern = String(
+    pick('biggest_concern', 'biggestConcern', 'concern') || 'Market volatility wiping out savings right before college'
+  ).trim();
+  const calendarUrl = String(pick('calendar_link', 'calendarLink', 'calendarUrl') || DEFAULT_CALENDAR_URL).trim();
 
   return {
     firstName,
@@ -937,3 +1056,6 @@ module.exports = async function handler(req, res) {
     });
   }
 };
+
+module.exports._extractLeadData = extractLeadData;
+module.exports._generateReportPDF = generateReportPDF;
