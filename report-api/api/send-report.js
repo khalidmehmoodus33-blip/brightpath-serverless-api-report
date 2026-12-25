@@ -19,6 +19,32 @@ const BENCHMARKS = [
   { cost: 350000, label: 'Elite Private / Healthcare Pre-Med ($350,000 total)' }
 ];
 
+const CONCERN_LABELS = {
+  market_risk: 'Losing savings right before college (market volatility)',
+  fafsa_penalty: 'Losing Financial Aid / FAFSA eligibility due to 529 & college plans',
+  tuition_inflation: 'Tuition Inflation (Costs rising faster than savings)',
+  restricted_use: 'Restricted Funds (10% penalty if child does not attend college)'
+};
+
+function resolveConcern(rawConcern) {
+  if (!isUsable(rawConcern)) {
+    return 'Market volatility wiping out savings right before college';
+  }
+  const str = String(rawConcern).trim();
+  const slug = str.toLowerCase().replace(/[\s-]+/g, '_');
+  if (Object.prototype.hasOwnProperty.call(CONCERN_LABELS, slug)) {
+    return CONCERN_LABELS[slug];
+  }
+  if (/^[a-z0-9_]+$/.test(str) && str.includes('_')) {
+    return str
+      .split('_')
+      .filter(Boolean)
+      .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+      .join(' ');
+  }
+  return str;
+}
+
 function isUsable(val) {
   if (val === undefined || val === null) return false;
   if (typeof val === 'string') {
@@ -220,9 +246,7 @@ function extractLeadData(body = {}) {
     targetCost,
     yearsToCollege
   );
-  const concern = String(
-    pick('biggest_concern', 'biggestConcern', 'concern') || 'Market volatility wiping out savings right before college'
-  ).trim();
+  const concern = resolveConcern(pick('biggest_concern', 'biggestConcern', 'concern'));
   const calendarUrl = String(pick('calendar_link', 'calendarLink', 'calendarUrl') || DEFAULT_CALENDAR_URL).trim();
 
   return {
@@ -730,20 +754,37 @@ function generateReportPDF(lead) {
       );
 
     // Gold CTA Button (clickable link in PDF!)
-    const btnW = 220;
+    const btnW = 228;
     const btnH = 34;
     const btnX = W / 2 - btnW / 2;
     const btnY = ctaY + 86;
     doc.roundedRect(btnX, btnY, btnW, btnH, 17).fill('#d4a034');
+    doc.link(btnX, btnY, btnW, btnH, lead.calendarUrl);
+    const btnLabel = 'Schedule My Strategy Review';
+    doc.font('Helvetica-Bold').fontSize(10.5).fillColor('#041426');
+    const textW = doc.widthOfString(btnLabel);
+    const arrowGap = 8;
+    const arrowLen = 10;
+    const contentW = textW + arrowGap + arrowLen;
+    const textX = btnX + (btnW - contentW) / 2;
+    const textY = btnY + 11;
+    doc.text(btnLabel, textX, textY, { lineBreak: false });
+    // Crisp vector right arrow (WinAnsi Helvetica lacks Unicode arrow glyph)
+    const ax = textX + textW + arrowGap;
+    const ay = btnY + btnH / 2;
     doc
-      .font('Helvetica-Bold')
-      .fontSize(10.5)
-      .fillColor('#041426')
-      .text('Schedule My Strategy Review  →', btnX, btnY + 11, {
-        width: btnW,
-        align: 'center',
-        link: lead.calendarUrl
-      });
+      .save()
+      .moveTo(ax, ay)
+      .lineTo(ax + arrowLen, ay)
+      .moveTo(ax + arrowLen - 3.5, ay - 3.5)
+      .lineTo(ax + arrowLen, ay)
+      .lineTo(ax + arrowLen - 3.5, ay + 3.5)
+      .lineWidth(1.6)
+      .lineCap('round')
+      .lineJoin('round')
+      .strokeColor('#041426')
+      .stroke()
+      .restore();
 
     doc
       .font('Helvetica')
