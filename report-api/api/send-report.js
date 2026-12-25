@@ -910,11 +910,11 @@ function buildEmailHtml(lead) {
               <h1 style="margin:0 0 14px;font-size:22px;color:#062a4d;line-height:1.3;">
                 Your College Funding Showdown Report is Ready
               </h1>
-              <p style="margin:0 0 12px;font-size:15px;color:#334155;line-height:1.6;">
-                Hi <strong>${lead.firstName}</strong>,
+              <p style="margin:0 0 14px;font-size:15px;color:#334155;line-height:1.65;">
+                Hi <strong>${lead.firstName}</strong>, this is Kimberly. I&rsquo;ve completed your requested report and am sending it over for your review. Take a look when you have a moment. I&rsquo;ll check back with you to see if you have any questions. Thank you!
               </p>
-              <p style="margin:0 0 18px;font-size:15px;color:#334155;line-height:1.6;">
-                Thank you for completing the College Funding Showdown analysis. Your complete personalized report is attached to this email as a PDF. Here is a quick look at your results:
+              <p style="margin:0 0 18px;font-size:14.5px;color:#475569;line-height:1.6;">
+                Your complete personalized report is attached to this email as a PDF. Here is a quick look at your results:
               </p>
 
               <!-- Scorecard -->
@@ -979,7 +979,8 @@ function buildEmailHtml(lead) {
               </p>
               <p style="margin:0;font-size:14px;color:#334155;line-height:1.6;">
                 Warm regards,<br />
-                <strong style="color:#062a4d;">BrightPath Legacy Wealth Corporation</strong>
+                <strong style="color:#062a4d;">Kimberly Dawkins</strong><br />
+                <span style="color:#475569;font-size:13px;">BrightPath Legacy Wealth Corporation</span>
               </p>
             </td>
           </tr>
@@ -1066,7 +1067,7 @@ module.exports = async function handler(req, res) {
     });
 
     const info = await transporter.sendMail({
-      from: `"BrightPath Legacy Wealth" <${gmailUser}>`,
+      from: `"Kimberly Dawkins | BrightPath Legacy Wealth" <${gmailUser}>`,
       to: lead.email,
       replyTo: gmailUser,
       subject: 'Your College Funding Showdown Report is Ready',
